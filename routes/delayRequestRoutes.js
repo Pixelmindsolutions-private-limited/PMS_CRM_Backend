@@ -38,6 +38,7 @@ const {
   createDelayRequests,
   getSessionDelayRequests,
   getMyDelayRequests,
+  getTodayDelays,
   getDelayRequests,
   getDelayRequestById,
   updateDelayRequest,
@@ -51,6 +52,7 @@ router.post('/delay-request', protect, staffOnly, createDelayRequests);
 router.get('/delay-request', protect, adminOnly, getDelayRequests);
 
 router.patch('/delay-request/review-many', protect, adminOnly, reviewManyDelayRequests);
+router.get('/delay-request/today', protect, getTodayDelays);
 router.get('/delay-request/my/:employeeId', protect, getMyDelayRequests);
 router.get('/delay-request/session/:sessionId', protect, getSessionDelayRequests);
 

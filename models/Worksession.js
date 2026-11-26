@@ -166,6 +166,8 @@ const workSessionSchema = new mongoose.Schema({
 
 // âœ… Non-unique index for faster queries
 workSessionSchema.index({ employeeId: 1, date: 1 }, { unique: true });
+workSessionSchema.index({ date: 1 });
+workSessionSchema.index({ employeeId: 1, createdAt: -1 });
 workSessionSchema.index({ status: 1 });
 
 const WorkSession = mongoose.model('WorkSession', workSessionSchema);

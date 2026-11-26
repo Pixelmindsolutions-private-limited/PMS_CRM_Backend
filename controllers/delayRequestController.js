@@ -7,6 +7,13 @@ const { Staff } = require('../models/Staff');
 
 const { REQUEST_TYPES } = DelayRequest;
 const MAX_BATCH = 20;
+const IDLE_ACTIVITY_TYPES = [
+  'idle',
+  'idle_start',
+  'idle_end',
+  'idle_popup_shown',
+  'idle_response',
+];
 
 // ---------------------------------------------------------------------------
 // HELPERS
@@ -206,6 +213,23 @@ const paging = (q) => {
   const limit = Math.min(Math.max(parseInt(q.limit, 10) || 50, 1), 200);
   return { page, limit, skip: (page - 1) * limit };
 };
+
+function getISTDayRange(date = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+      .formatToParts(date)
+      .map(({ type, value }) => [type, value]),
+  );
+  const start = new Date(
+    Date.UTC(+parts.year, +parts.month - 1, +parts.day) - 330 * 60000,
+  );
+  return { start, end: new Date(start.getTime() + 86400000) };
+}
 
 async function summaryFor(match) {
   const stats = await DelayRequest.aggregate([
@@ -458,14 +482,15 @@ exports.getMyDelayRequests = async (req, res) => {
     applyDateFilter(query, req.query);
 
     const { page, limit, skip } = paging(req.query);
-    const [records, total, summary] = await Promise.all([
+    const [records, summary] = await Promise.all([
       DelayRequest.find(query)
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(limit),
-      DelayRequest.countDocuments(query),
+        .limit(limit)
+        .lean(),
       summaryFor(query),
     ]);
+    const total = summary.total;
 
     return res.json({
       success: true,
@@ -475,6 +500,80 @@ exports.getMyDelayRequests = async (req, res) => {
     });
   } catch (error) {
     return fail(res, error, 'getMyDelayRequests');
+  }
+};
+
+// ---------------------------------------------------------------------------
+// TODAY'S IDLE ACTIVITY
+// GET /api/work-session/delay-request/today?employeeId=
+// ---------------------------------------------------------------------------
+exports.getTodayDelays = async (req, res) => {
+  try {
+    if (
+      req.query.employeeId !== undefined &&
+      typeof req.query.employeeId !== 'string'
+    ) {
+      throw httpError(400, 'Invalid employeeId');
+    }
+    let employeeId =
+      typeof req.query.employeeId === 'string'
+        ? req.query.employeeId.trim()
+        : '';
+
+    if (isStaff(req)) {
+      if (employeeId && employeeId !== req.user.employeeId) {
+        throw httpError(403, 'You can only view your own delay activity');
+      }
+      employeeId = req.user.employeeId;
+    } else if (!isAdmin(req)) {
+      throw httpError(403, 'Access denied');
+    }
+
+    const { start, end } = getISTDayRange();
+    const match = { date: { $gte: start, $lt: end } };
+    if (employeeId) match.employeeId = employeeId;
+
+    const sessions = await WorkSession.aggregate([
+      { $match: match },
+      {
+        $project: {
+          employeeId: 1,
+          employeeName: 1,
+          date: 1,
+          activityLogs: {
+            $filter: {
+              input: { $ifNull: ['$activityLogs', []] },
+              as: 'activity',
+              cond: {
+                $in: ['$$activity.type', IDLE_ACTIVITY_TYPES],
+              },
+            },
+          },
+        },
+      },
+    ]);
+
+    const data = sessions.flatMap((session) =>
+      session.activityLogs.map((activity) => ({
+        _id: activity._id,
+        sessionId: session._id,
+        employeeId: session.employeeId,
+        employeeName: session.employeeName,
+        date: session.date,
+        timestamp: activity.timestamp,
+        type: activity.type,
+        duration: activity.duration,
+        details: activity.details,
+      })),
+    );
+    data.sort(
+      (a, b) =>
+        new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+    );
+
+    return res.json({ success: true, count: data.length, data });
+  } catch (error) {
+    return fail(res, error, 'getTodayDelays');
   }
 };
 

@@ -449,16 +449,23 @@ const listChats = (forcedType) => async (req, res) => {
     const type = forcedType || req.query.type;
     const search = String(req.query.search || "").trim().toLowerCase();
 
+    const chatMatch = { isActive: true };
+    if (type) chatMatch.type = type;
     const memberships = await ChatMember.find({
       user: me.id,
       status: "approved",
     })
-      .populate({ path: "chat", populate: { path: "lastMessage" } })
+      .select("chat")
+      .populate({
+        path: "chat",
+        match: chatMatch,
+        populate: { path: "lastMessage" },
+      })
       .lean();
 
     let chats = memberships
       .map((m) => m.chat)
-      .filter((c) => c && c.isActive && (!type || c.type === type));
+      .filter(Boolean);
 
     let data = await S.buildChatViews(chats, me.id, getBaseUrl(req));
 
@@ -575,6 +582,7 @@ exports.getMessages = async (req, res) => {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 100);
 
     const filter = { chat: chat._id, isDeleted: false };
+    const readAt = new Date();
     const [messages, total] = await Promise.all([
       ChatMessage.find(filter)
         .sort({ createdAt: -1 })
@@ -582,16 +590,17 @@ exports.getMessages = async (req, res) => {
         .limit(limit)
         .lean(),
       ChatMessage.countDocuments(filter),
+      ChatMessage.updateMany(
+        { chat: chat._id, readBy: { $ne: me.id } },
+        { $addToSet: { readBy: me.id } }
+      ),
+      ChatMember.updateOne(
+        { _id: member._id },
+        { $set: { lastReadAt: readAt } }
+      ),
     ]);
 
     const decorated = await S.decorateMessages(messages, getBaseUrl(req));
-
-    await ChatMessage.updateMany(
-      { chat: chat._id, readBy: { $ne: me.id } },
-      { $addToSet: { readBy: me.id } }
-    );
-    member.lastReadAt = new Date();
-    await member.save();
 
     return res.status(200).json({
       success: true,

@@ -60,6 +60,7 @@ delayRequestSchema.index(
 delayRequestSchema.index({ sessionId: 1, status: 1, startTime: 1 });
 delayRequestSchema.index({ employeeId: 1, startTime: 1, endTime: 1 });
 delayRequestSchema.index({ employeeId: 1, status: 1, startTime: -1 });
+delayRequestSchema.index({ employeeId: 1, createdAt: -1 });
 
 const DelayRequest = mongoose.model('DelayRequest', delayRequestSchema);
 DelayRequest.REQUEST_TYPES = REQUEST_TYPES;

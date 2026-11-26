@@ -87,6 +87,51 @@ async function resolveParticipant(participantId, accountType) {
   return shape(staff, "staff");
 }
 
+async function resolveParticipants(participants) {
+  const idsByType = { admin: new Set(), staff: new Set() };
+  const anyTypeIds = new Set();
+  for (const participant of participants) {
+    if (!participant || !isValidId(participant.id)) continue;
+    const id = String(participant.id);
+    if (participant.type === "admin" || participant.type === "staff") {
+      idsByType[participant.type].add(id);
+    } else {
+      anyTypeIds.add(id);
+    }
+  }
+  for (const id of anyTypeIds) {
+    idsByType.admin.add(id);
+    idsByType.staff.add(id);
+  }
+
+  const [admins, staff] = await Promise.all([
+    idsByType.admin.size
+      ? Admin.find({ _id: { $in: [...idsByType.admin] } })
+          .select(ADMIN_SELECT)
+          .lean()
+      : [],
+    idsByType.staff.size
+      ? Staff.find({ _id: { $in: [...idsByType.staff] } })
+          .select(STAFF_SELECT)
+          .lean()
+      : [],
+  ]);
+
+  const resolved = new Map();
+  for (const admin of admins) {
+    resolved.set(`admin:${String(admin._id)}`, shape(admin, "admin"));
+  }
+  for (const member of staff) {
+    resolved.set(`staff:${String(member._id)}`, shape(member, "staff"));
+  }
+  for (const id of anyTypeIds) {
+    const participant =
+      resolved.get(`admin:${id}`) || resolved.get(`staff:${id}`);
+    if (participant) resolved.set(`any:${id}`, participant);
+  }
+  return resolved;
+}
+
 /**
  * Find a person by Mongo _id (admin or staff) OR by staff employeeId.
  */
@@ -103,4 +148,9 @@ async function findParticipantByRef(ref) {
   return shape(staff, "staff");
 }
 
-module.exports = { resolveTokenUser, resolveParticipant, findParticipantByRef };
+module.exports = {
+  resolveTokenUser,
+  resolveParticipant,
+  resolveParticipants,
+  findParticipantByRef,
+};

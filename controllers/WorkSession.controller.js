@@ -2834,11 +2834,14 @@ const getAllSessions = async (req, res) => {
         $lte: new Date(endDate),
       };
     }
-    const total = await WorkSession.countDocuments(query);
-    const sessions = await WorkSession.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(parseInt(limit));
+    const [total, sessions] = await Promise.all([
+      WorkSession.countDocuments(query),
+      WorkSession.find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(parseInt(limit))
+        .lean(),
+    ]);
 
     const stats = {
       totalSessions: total,
@@ -2857,7 +2860,7 @@ const getAllSessions = async (req, res) => {
     };
 
     const formattedSessions = sessions.map((s) => ({
-      ...s.toObject(),
+      ...s,
       startTime: s.startTime,
       startTimeIST: formatTimeIST(s.startTime),
       endTime: s.endTime,

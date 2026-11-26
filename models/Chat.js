@@ -88,7 +88,7 @@ const chatMessageSchema = new Schema(
   { timestamps: true }
 );
 
-chatMessageSchema.index({ chat: 1, createdAt: -1 });
+chatMessageSchema.index({ chat: 1, isDeleted: 1, createdAt: -1 });
 
 chatMessageSchema.pre("validate", function (next) {
   // deleted messages are intentionally empty

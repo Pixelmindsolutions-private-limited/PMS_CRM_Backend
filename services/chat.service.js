@@ -1,7 +1,7 @@
 // services/chat.service.js  (shared by REST controller and Socket.IO)
 const mongoose = require("mongoose");
 const { Chat, ChatMember, ChatMessage } = require("../models/Chat");
-const { resolveParticipant } = require("../utils/resolveUser");
+const { resolveParticipants } = require("../utils/resolveUser");
 
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 const makeDirectKey = (a, b) => [String(a), String(b)].sort().join("_");
@@ -99,15 +99,6 @@ function withBase(message, base) {
 }
 
 // ---------- decorating ----------
-function makeInfoLookup() {
-  const cache = new Map();
-  return (id, type) => {
-    const k = `${type || "any"}:${String(id)}`;
-    if (!cache.has(k)) cache.set(k, resolveParticipant(id, type));
-    return cache.get(k);
-  };
-}
-
 // { chatId: [ {...member, userInfo} ] }
 async function decorateMembers(chatIds) {
   const all = await ChatMember.find({
@@ -115,23 +106,35 @@ async function decorateMembers(chatIds) {
     status: "approved",
   }).lean();
 
-  const info = makeInfoLookup();
-  const grouped = {};
-  const decorated = await Promise.all(
-    all.map(async (m) => ({
-      ...m,
-      userInfo: await info(m.user, m.accountType),
+  const infoByKey = await resolveParticipants(
+    all.map((member) => ({
+      id: member.user,
+      type: member.accountType,
     }))
   );
-  for (const m of decorated) {
-    const key = String(m.chat);
-    (grouped[key] = grouped[key] || []).push(m);
+  const grouped = {};
+  for (const member of all) {
+    const accountType =
+      member.accountType === "admin" || member.accountType === "staff"
+        ? member.accountType
+        : "any";
+    const userInfo =
+      infoByKey.get(`${accountType}:${String(member.user)}`) ||
+      null;
+    const decoratedMember = { ...member, userInfo };
+    const key = String(member.chat);
+    (grouped[key] = grouped[key] || []).push(decoratedMember);
   }
   return grouped;
 }
 
 async function decorateMessages(messages, base) {
-  const info = makeInfoLookup();
+  const senderInfoByKey = await resolveParticipants(
+    messages.map((message) => ({
+      id: message.sender,
+      type: message.senderType,
+    }))
+  );
 
   // reply previews
   const replyIds = [
@@ -149,7 +152,10 @@ async function decorateMessages(messages, base) {
       const reply = m.replyTo ? replyMap.get(String(m.replyTo)) : null;
       return {
         ...withBase(m, base),
-        senderInfo: await info(m.sender, m.senderType),
+        senderInfo:
+          senderInfoByKey.get(
+            `${m.senderType || "any"}:${String(m.sender)}`
+          ) || null,
         replyToMessage: reply
           ? {
               _id: reply._id,
@@ -171,25 +177,30 @@ async function decorateMessages(messages, base) {
 async function buildChatViews(chats, viewerId, base) {
   if (!chats.length) return [];
   const ids = chats.map((c) => c._id);
-  const membersByChat = await decorateMembers(ids);
 
-  const mine = await ChatMember.find({ chat: { $in: ids }, user: viewerId })
-    .select("chat role")
-    .lean();
+  const [membersByChat, mine, unreadCounts] = await Promise.all([
+    decorateMembers(ids),
+    ChatMember.find({ chat: { $in: ids }, user: viewerId })
+      .select("chat role")
+      .lean(),
+    ChatMessage.aggregate([
+      {
+        $match: {
+          chat: { $in: ids },
+          isDeleted: false,
+          sender: { $ne: viewerId },
+          readBy: { $ne: viewerId },
+        },
+      },
+      { $group: { _id: "$chat", count: { $sum: 1 } } },
+    ]),
+  ]);
   const roleByChat = new Map(mine.map((m) => [String(m.chat), m.role]));
-
-  const unread = await Promise.all(
-    ids.map((id) =>
-      ChatMessage.countDocuments({
-        chat: id,
-        isDeleted: false,
-        sender: { $ne: viewerId },
-        readBy: { $ne: viewerId },
-      })
-    )
+  const unreadByChat = new Map(
+    unreadCounts.map((result) => [String(result._id), result.count])
   );
 
-  return chats.map((c, i) => {
+  return chats.map((c) => {
     const members = membersByChat[String(c._id)] || [];
     let title = c.name || "";
     let otherUser = null;
@@ -204,7 +215,7 @@ async function buildChatViews(chats, viewerId, base) {
       otherUser,
       lastMessage: withBase(c.lastMessage, base),
       myRole: roleByChat.get(String(c._id)) || null,
-      unreadCount: unread[i],
+      unreadCount: unreadByChat.get(String(c._id)) || 0,
       members,
     };
   });
