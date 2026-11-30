@@ -265,7 +265,7 @@ const sendOTPEmail = async (email, name, otp, type = 'login') => {
 // 1. CREATE ADMIN
 const createAdmin = async (req, res) => {
   try {
-    const { email, password, name, role } = req.body;
+    const { email, password, name } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({
@@ -293,12 +293,12 @@ const createAdmin = async (req, res) => {
       email: email.toLowerCase(),
       password,
       name: name || 'Admin',
-      role: role || 'admin'
+      role: 'admin'
     });
 
     await admin.save();
 
-    const otp = admin.generateOTP();
+    const otp = admin.generateOTP('verification');
     await admin.save();
 
     await sendOTPEmail(admin.email, admin.name, otp, 'verification');
@@ -330,7 +330,7 @@ const sendLoginOTP = async (req, res) => {
   try {
     const { email } = req.body;
 
-    if (!email) {
+    if (typeof email !== 'string' || !email.trim()) {
       return res.status(400).json({
         success: false,
         message: "Email is required"
@@ -352,7 +352,7 @@ const sendLoginOTP = async (req, res) => {
       });
     }
 
-    const otp = admin.generateOTP();
+    const otp = admin.generateOTP('login');
     console.log(`Generated OTP for ${admin.email}: ${otp} (valid for 10 minutes)`);
     await admin.save();
 
@@ -391,7 +391,8 @@ const verifyOTPAndLogin = async (req, res) => {
       });
     }
 
-    const admin = await Admin.findOne({ email: email.toLowerCase() }).select('+otp +otpExpiresAt');
+    const admin = await Admin.findOne({ email: email.toLowerCase() })
+      .select('+otp +otpExpiresAt +otpPurpose');
     if (!admin) {
       return res.status(404).json({
         success: false,
@@ -406,7 +407,7 @@ const verifyOTPAndLogin = async (req, res) => {
       });
     }
 
-    if (!admin.isOTPValid(otp)) {
+    if (!admin.isOTPValid(otp, ['login', 'verification'])) {
       return res.status(400).json({
         success: false,
         message: admin.otp ? "Invalid OTP" : "No OTP found. Please request a new OTP."
@@ -452,29 +453,22 @@ const loginWithPassword = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
       return res.status(400).json({
         success: false,
         message: "Email and password are required"
       });
     }
 
-    const admin = await Admin.findOne({ email: email.toLowerCase() });
+    const admin = await Admin.findOne({ email: email.trim().toLowerCase() });
     if (!admin) {
-      return res.status(404).json({
+      return res.status(401).json({
         success: false,
         message: "Invalid credentials"
       });
     }
 
-    if (!admin.isActive) {
-      return res.status(400).json({
-        success: false,
-        message: "Admin account is inactive"
-      });
-    }
-
-    const isPasswordValid = await admin.comparePassword(password);
+    const isPasswordValid = admin.isActive && await admin.comparePassword(password);
     if (!isPasswordValid) {
       return res.status(401).json({
         success: false,
@@ -541,7 +535,7 @@ const resendOTP = async (req, res) => {
       });
     }
 
-    const otp = admin.generateOTP();
+    const otp = admin.generateOTP('login');
     await admin.save();
 
     await sendOTPEmail(admin.email, admin.name, otp, 'login');
@@ -565,95 +559,68 @@ const resendOTP = async (req, res) => {
   }
 };
 
-// 6. FORGOT PASSWORD
 const forgotPassword = async (req, res) => {
   try {
     const { email } = req.body;
 
-    if (!email) {
+    if (typeof email !== 'string' || !email.trim()) {
       return res.status(400).json({
         success: false,
         message: "Email is required"
       });
     }
 
-    const admin = await Admin.findOne({ email: email.toLowerCase() });
-    if (!admin) {
-      return res.status(404).json({
-        success: false,
-        message: "Admin not found with this email"
-      });
+    const admin = await Admin.findOne({ email: email.trim().toLowerCase() });
+    if (admin && admin.isActive) {
+      const otp = admin.generateOTP('password_reset');
+      await admin.save();
+      await sendOTPEmail(admin.email, admin.name, otp, 'password_reset');
     }
-
-    if (!admin.isActive) {
-      return res.status(400).json({
-        success: false,
-        message: "Admin account is inactive"
-      });
-    }
-
-    const otp = admin.generateOTP();
-    await admin.save();
-
-    await sendOTPEmail(admin.email, admin.name, otp, 'password_reset');
 
     return res.status(200).json({
       success: true,
-      message: "OTP sent to your email for password reset",
-      data: {
-        adminId: admin._id,
-        email: admin.email,
-        expiresIn: "10 minutes"
-      }
+      message: "If an active admin account exists for this email, a reset OTP will be sent"
     });
-
   } catch (error) {
-    console.error("❌ forgotPassword error:", error);
+    console.error("forgotPassword error:", error);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to process password reset request"
     });
   }
 };
 
-// 7. RESET PASSWORD
 const resetPassword = async (req, res) => {
   try {
     const { email, otp, newPassword } = req.body;
 
-    if (!email || !otp || !newPassword) {
+    if (typeof email !== 'string' || !email.trim() || !otp || !newPassword) {
       return res.status(400).json({
         success: false,
         message: "Email, OTP and new password are required"
       });
     }
 
-    if (newPassword.length < 6) {
+    if (typeof newPassword !== 'string' || newPassword.length < 6) {
       return res.status(400).json({
         success: false,
         message: "New password must be at least 6 characters long"
       });
     }
 
-    const admin = await Admin.findOne({ email: email.toLowerCase() }).select('+otp +otpExpiresAt');
-    if (!admin) {
-      return res.status(404).json({
+    const admin = await Admin.findOne({ email: email.trim().toLowerCase() })
+      .select('+otp +otpExpiresAt +otpPurpose');
+    if (!admin || !admin.isActive) {
+      return res.status(400).json({
         success: false,
-        message: "Admin not found"
+        message: "Invalid or expired reset OTP"
       });
     }
 
-    if (!admin.isActive) {
+    if (!admin.isOTPValid(otp, 'password_reset')) {
       return res.status(400).json({
         success: false,
-        message: "Admin account is inactive"
-      });
-    }
-
-    if (!admin.isOTPValid(otp)) {
-      return res.status(400).json({
-        success: false,
-        message: admin.otp ? "Invalid OTP" : "No OTP found. Please request a new OTP."
+        message: "Invalid or expired reset OTP"
       });
     }
 
@@ -665,21 +632,27 @@ const resetPassword = async (req, res) => {
       success: true,
       message: "Password reset successfully"
     });
-
   } catch (error) {
-    console.error("❌ resetPassword error:", error);
+    console.error("resetPassword error:", error);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to reset password"
     });
   }
 };
 
-// 8. CHANGE PASSWORD
+// 6. CHANGE PASSWORD
 const changePassword = async (req, res) => {
   try {
     const { adminId } = req.params;
     const { currentPassword, newPassword } = req.body;
+
+    if (String(req.user.id) !== adminId) {
+      return res.status(403).json({
+        success: false,
+        message: "You can only change your own password"
+      });
+    }
 
     if (!currentPassword || !newPassword) {
       return res.status(400).json({
@@ -728,7 +701,7 @@ const changePassword = async (req, res) => {
   }
 };
 
-// 9. GET ADMIN PROFILE
+// 7. GET ADMIN PROFILE
 const getAdminProfile = async (req, res) => {
   try {
     const { adminId } = req.params;
@@ -755,7 +728,7 @@ const getAdminProfile = async (req, res) => {
   }
 };
 
-// 10. GET ALL ADMINS
+// 8. GET ALL ADMINS
 const getAllAdmins = async (req, res) => {
   try {
     const admins = await Admin.find().select('-password -otp -otpExpiresAt').sort({ createdAt: -1 });
@@ -775,7 +748,7 @@ const getAllAdmins = async (req, res) => {
   }
 };
 
-// 11. UPDATE ADMIN
+// 9. UPDATE ADMIN
 const updateAdmin = async (req, res) => {
   try {
     const { adminId } = req.params;
@@ -790,17 +763,53 @@ const updateAdmin = async (req, res) => {
     }
 
     if (name) admin.name = name;
-    if (role) admin.role = role;
+    if (role) {
+      if (!['admin', 'manager', 'super_admin'].includes(role)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid admin role"
+        });
+      }
+      if (role === 'super_admin' && admin.role !== 'super_admin') {
+        return res.status(403).json({
+          success: false,
+          message: "Super admin accounts can only be created through bootstrap"
+        });
+      }
+      if (admin.role === 'super_admin' && role !== 'super_admin') {
+        return res.status(400).json({
+          success: false,
+          message: "The super admin role cannot be changed"
+        });
+      }
+      admin.role = role;
+    }
     if (phone) admin.phone = phone;
     if (profileImage) admin.profileImage = profileImage;
-    if (isActive !== undefined) admin.isActive = isActive;
+    if (isActive !== undefined) {
+      if (admin.role === 'super_admin' && !isActive) {
+        return res.status(400).json({
+          success: false,
+          message: "The super admin account cannot be deactivated"
+        });
+      }
+      admin.isActive = isActive;
+    }
 
     await admin.save();
 
     return res.status(200).json({
       success: true,
       message: "Admin updated successfully",
-      data: admin
+      data: {
+        adminId: admin._id,
+        email: admin.email,
+        name: admin.name,
+        role: admin.role,
+        isActive: admin.isActive,
+        phone: admin.phone,
+        profileImage: admin.profileImage
+      }
     });
 
   } catch (error) {
@@ -812,18 +821,27 @@ const updateAdmin = async (req, res) => {
   }
 };
 
-// 12. DELETE ADMIN
+// 10. DELETE ADMIN
 const deleteAdmin = async (req, res) => {
   try {
     const { adminId } = req.params;
 
-    const admin = await Admin.findByIdAndDelete(adminId);
+    const admin = await Admin.findById(adminId);
     if (!admin) {
       return res.status(404).json({
         success: false,
         message: "Admin not found"
       });
     }
+
+    if (admin.role === 'super_admin') {
+      return res.status(400).json({
+        success: false,
+        message: "The super admin account cannot be deleted"
+      });
+    }
+
+    await admin.deleteOne();
 
     return res.status(200).json({
       success: true,

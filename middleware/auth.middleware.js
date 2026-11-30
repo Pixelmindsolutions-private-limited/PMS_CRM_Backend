@@ -97,6 +97,7 @@ const protect = async (req, res, next) => {
         id: admin._id,
         email: admin.email,
         name: admin.name,
+        role: admin.role,
         type: 'admin',
       };
     } else {
@@ -132,4 +133,13 @@ const adminOnly = (req, res, next) => {
   next();
 };
 
-module.exports = { protect, staffOnly, adminOnly };
+const superAdminOnly = (req, res, next) => {
+  if (req.user.type !== 'admin' || req.user.role !== 'super_admin') {
+    return res
+      .status(403)
+      .json({ success: false, message: 'Access denied. Super admin only.' });
+  }
+  next();
+};
+
+module.exports = { protect, staffOnly, adminOnly, superAdminOnly };

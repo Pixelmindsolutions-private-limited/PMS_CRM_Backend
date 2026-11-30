@@ -34,7 +34,7 @@
 
 // models/Admin.js
 const mongoose = require('mongoose'); 
-const bycrypt = require('bcryptjs');
+const bcrypt = require('bcryptjs');
 
 const adminSchema = new mongoose.Schema({
   email: {
@@ -76,6 +76,11 @@ const adminSchema = new mongoose.Schema({
     type: Date,
     select: false
   },
+  otpPurpose: {
+    type: String,
+    enum: ['login', 'verification', 'password_reset'],
+    select: false
+  },
   lastLogin: {
     type: Date
   },
@@ -110,10 +115,11 @@ adminSchema.methods.comparePassword = async function(candidatePassword) {
 };
 
 // Generate OTP method
-adminSchema.methods.generateOTP = function() {
+adminSchema.methods.generateOTP = function(purpose = 'login') {
   const otp = String(Math.floor(100000 + Math.random() * 900000));
   this.otp = otp;
   this.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+  this.otpPurpose = purpose;
   return otp;
 };
 
@@ -121,11 +127,16 @@ adminSchema.methods.generateOTP = function() {
 adminSchema.methods.clearOTP = function() {
   this.otp = undefined;
   this.otpExpiresAt = undefined;
+  this.otpPurpose = undefined;
 };
 
 // Check if OTP is valid
-adminSchema.methods.isOTPValid = function(otp) {
+adminSchema.methods.isOTPValid = function(otp, purpose) {
   if (!this.otp || !this.otpExpiresAt) return false;
+  const purposeMatches = Array.isArray(purpose)
+    ? purpose.includes(this.otpPurpose)
+    : !purpose || this.otpPurpose === purpose;
+  if (!purposeMatches) return false;
   if (String(this.otp) !== String(otp)) return false;
   if (this.otpExpiresAt < new Date()) return false;
   return true;
