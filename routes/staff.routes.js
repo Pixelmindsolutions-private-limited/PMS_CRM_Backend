@@ -63,7 +63,11 @@ const {
   getEmployeeDailyWorkDetails,
 } = require("../controllers/staff.controller");
 
-const { protect, staffOnly } = require("../middleware/auth.middleware");
+const {
+  protect,
+  staffOnly,
+  tenantAdminOnly,
+} = require("../middleware/auth.middleware");
 
 // ==================== PUBLIC ROUTES (No Auth Required) ====================
 router.post("/login", staffLogin);
@@ -74,16 +78,37 @@ router.post("/verify-face", upload.single("capturedFace"), verifyFace);
 router.get("/face-health", checkFaceHealth);
 
 // ==================== STAFF CRUD ROUTES ====================
-router.post("/create", staffCreationFields, createStaff);
-router.get("/metadata", getMetadata);
-router.get("/all", getAllStaff);
-router.get("/work-salary-report", getWorkSalaryReport);
-router.get("/work-salary-report/daily-details", getEmployeeDailyWorkDetails);
-router.get("/all-sessions", getAllSessions);
-router.get("/break-summary", getBreakSummary);
-router.get("/break-history", getBreakHistory);
-router.get("/employee-sessions/:employeeId", getEmployeeSessionTracking);
-router.get("/options", getStaffOptions);
+router.post(
+  "/create",
+  protect,
+  tenantAdminOnly,
+  staffCreationFields,
+  createStaff,
+);
+router.get("/metadata", protect, tenantAdminOnly, getMetadata);
+router.get("/all", protect, tenantAdminOnly, getAllStaff);
+router.get(
+  "/work-salary-report",
+  protect,
+  tenantAdminOnly,
+  getWorkSalaryReport,
+);
+router.get(
+  "/work-salary-report/daily-details",
+  protect,
+  tenantAdminOnly,
+  getEmployeeDailyWorkDetails,
+);
+router.get("/all-sessions", protect, tenantAdminOnly, getAllSessions);
+router.get("/break-summary", protect, tenantAdminOnly, getBreakSummary);
+router.get("/break-history", protect, tenantAdminOnly, getBreakHistory);
+router.get(
+  "/employee-sessions/:employeeId",
+  protect,
+  tenantAdminOnly,
+  getEmployeeSessionTracking,
+);
+router.get("/options", protect, tenantAdminOnly, getStaffOptions);
 
 // ==================== PROTECTED ROUTES (Auth Required) ====================
 router.get("/profile", protect, staffOnly, getStaffProfile);
@@ -93,25 +118,83 @@ router.post("/refresh-token", protect, staffOnly, refreshStaffToken);
 
 // ==================== PARAMETER ROUTES (MUST COME LAST) ====================
 // ⚠️ These catch-all routes must be after all specific routes
-router.get("/:employeeId", getStaffByEmployeeId);
-router.put("/:employeeId", staffCreationFields, updateStaff);
-router.delete("/:employeeId", deleteStaff);
-router.patch("/:employeeId/toggle-status", toggleStaffStatus);
+router.get(
+  "/:employeeId",
+  protect,
+  tenantAdminOnly,
+  getStaffByEmployeeId,
+);
+router.put(
+  "/:employeeId",
+  protect,
+  tenantAdminOnly,
+  staffCreationFields,
+  updateStaff,
+);
+router.delete("/:employeeId", protect, tenantAdminOnly, deleteStaff);
+router.patch("/:employeeId/toggle-status", protect, tenantAdminOnly, toggleStaffStatus);
 
 // ==================== DOCUMENT ROUTES ====================
 router.post(
   "/documents/upload/:employeeId",
+  protect,
+  tenantAdminOnly,
   uploadDocuments.array("documents", 10),
   uploadDocumentsController,
 );
-router.get("/documents/:employeeId", getDocumentsByEmployeeId);
-router.get("/documents/employee/:employeeId", getDocumentsByEmployeeId);
-router.get("/documents/batch/:batchId", getDocumentsByBatchId);
-router.get("/documents/type/:searchTerm", getDocumentsByType);
-router.get("/documents/date-range", getDocumentsByDateRange);
-router.get("/documents/stats/:employeeId", getDocumentStats);
-router.delete("/documents/:documentId", deleteDocument);
-router.delete("/documents/employee/:employeeId", deleteAllEmployeeDocuments);
-router.delete("/documents/batch/:batchId", deleteBatch);
+router.get(
+  "/documents/:employeeId",
+  protect,
+  tenantAdminOnly,
+  getDocumentsByEmployeeId,
+);
+router.get(
+  "/documents/employee/:employeeId",
+  protect,
+  tenantAdminOnly,
+  getDocumentsByEmployeeId,
+);
+router.get(
+  "/documents/batch/:batchId",
+  protect,
+  tenantAdminOnly,
+  getDocumentsByBatchId,
+);
+router.get(
+  "/documents/type/:searchTerm",
+  protect,
+  tenantAdminOnly,
+  getDocumentsByType,
+);
+router.get(
+  "/documents/date-range",
+  protect,
+  tenantAdminOnly,
+  getDocumentsByDateRange,
+);
+router.get(
+  "/documents/stats/:employeeId",
+  protect,
+  tenantAdminOnly,
+  getDocumentStats,
+);
+router.delete(
+  "/documents/:documentId",
+  protect,
+  tenantAdminOnly,
+  deleteDocument,
+);
+router.delete(
+  "/documents/employee/:employeeId",
+  protect,
+  tenantAdminOnly,
+  deleteAllEmployeeDocuments,
+);
+router.delete(
+  "/documents/batch/:batchId",
+  protect,
+  tenantAdminOnly,
+  deleteBatch,
+);
 
 module.exports = router;

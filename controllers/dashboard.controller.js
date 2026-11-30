@@ -28,7 +28,10 @@ exports.getCounts = async (req, res) => {
     });
 
     // Get staff count
-    const staffCount = await Staff.countDocuments({ isActive: true });
+    const staffCount = await Staff.countDocuments({
+      ownerAdminId: req.user.id,
+      isActive: true
+    });
 
     // Get project status counts
     const statusCounts = await Project.aggregate([
@@ -131,14 +134,15 @@ exports.getStaff = async (req, res) => {
   try {
     console.log('👥 Fetching staff for dashboard...');
 
-    const staff = await Staff.find({ isActive: true })
+    const staffFilter = { ownerAdminId: req.user.id, isActive: true };
+    const staff = await Staff.find(staffFilter)
       .select('staffId staffName role profileImage')
       .limit(10);
 
     res.json({
       success: true,
       count: staff.length,
-      total: await Staff.countDocuments(),
+      total: await Staff.countDocuments({ ownerAdminId: req.user.id }),
       data: staff
     });
 
@@ -228,7 +232,10 @@ exports.getStats = async (req, res) => {
     const websites = categoryCounts.find(c => c._id === 'website')?.count || 0;
     const marketing = categoryCounts.find(c => c._id === 'digital market')?.count || 0;
     
-    const staffCount = await Staff.countDocuments({ isActive: true });
+    const staffCount = await Staff.countDocuments({
+      ownerAdminId: req.user.id,
+      isActive: true
+    });
 
     // Format for chart (matching your StatItem structure)
     const stats = [
@@ -292,7 +299,7 @@ exports.getDashboardData = async (req, res) => {
       Project.aggregate([
         { $group: { _id: '$category', count: { $sum: 1 } } }
       ]),
-      Staff.countDocuments({ isActive: true }),
+      Staff.countDocuments({ ownerAdminId: req.user.id, isActive: true }),
       Project.find()
         .select('projectId projectName clientName status deadlineDate')
         .sort({ createdAt: -1 })

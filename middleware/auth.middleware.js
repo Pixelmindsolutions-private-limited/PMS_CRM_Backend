@@ -142,4 +142,19 @@ const superAdminOnly = (req, res, next) => {
   next();
 };
 
-module.exports = { protect, staffOnly, adminOnly, superAdminOnly };
+const tenantAdminOnly = (req, res, next) => {
+  if (req.user.type !== 'admin' || req.user.role !== 'admin') {
+    return res
+      .status(403)
+      .json({ success: false, message: 'Access denied. Organization admin only.' });
+  }
+  next();
+};
+
+module.exports = {
+  protect,
+  staffOnly,
+  adminOnly,
+  superAdminOnly,
+  tenantAdminOnly
+};

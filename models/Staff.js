@@ -50,6 +50,12 @@ staffDocumentSchema.pre("save", async function (next) {
 // Main Staff Schema
 const staffSchema = new mongoose.Schema(
   {
+    ownerAdminId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      required: true,
+      index: true,
+    },
     employeeId: { type: String, unique: true, required: true, trim: true },
     employeeName: { type: String, required: true, trim: true },
     role: {
@@ -116,6 +122,8 @@ const staffSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+staffSchema.index({ ownerAdminId: 1, createdAt: -1 });
 
 // Create models
 const Staff = mongoose.models.Staff || mongoose.model("Staff", staffSchema);

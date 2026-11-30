@@ -45,6 +45,25 @@ const generateBatchId = (employeeId) => {
   return `BATCH_${employeeId}_${year}${month}${day}_${hours}${minutes}${seconds}`;
 };
 
+const getOwnedEmployeeIds = (req) =>
+  Staff.distinct("employeeId", { ownerAdminId: req.user.id });
+
+const isOwnedEmployee = (req, employeeId) =>
+  Staff.exists({ ownerAdminId: req.user.id, employeeId });
+
+const attemptsOwnerChange = (value) => {
+  if (!value || typeof value !== "object") return false;
+
+  return Object.entries(value).some(
+    ([key, nestedValue]) =>
+      key === "ownerAdminId" ||
+      (key === "$rename" &&
+        nestedValue &&
+        Object.values(nestedValue).includes("ownerAdminId")) ||
+      attemptsOwnerChange(nestedValue),
+  );
+};
+
 const createStaff = async (req, res) => {
   try {
     const {
@@ -59,7 +78,7 @@ const createStaff = async (req, res) => {
       password,
       address,
       emergencyContact,
-      monthlySalary, // Added monthly salary
+      monthlySalary,
     } = req.body;
 
     // 1. Validate required fields
@@ -238,6 +257,7 @@ const createStaff = async (req, res) => {
 
     // 11. Create staff record
     const staff = new Staff({
+      ownerAdminId: req.user.id,
       employeeId,
       employeeName,
       role,
@@ -369,7 +389,7 @@ const createStaff = async (req, res) => {
 const getAllStaff = async (req, res) => {
   try {
     const { page = 1, limit = 10, search, role, status, gender } = req.query;
-    const query = {};
+    const query = { ownerAdminId: req.user.id };
 
     if (search) {
       query.$or = [
@@ -510,8 +530,17 @@ const getAllSessions = async (req, res) => {
       },
     };
 
+    const ownedEmployeeIds = await getOwnedEmployeeIds(req);
     if (employeeId) {
+      if (!ownedEmployeeIds.some((id) => String(id) === String(employeeId))) {
+        return res.status(404).json({
+          success: false,
+          message: "Employee not found",
+        });
+      }
       query.employeeId = employeeId;
+    } else {
+      query.employeeId = { $in: ownedEmployeeIds };
     }
 
     // Fetch sessions before pagination so live-status filtering
@@ -828,7 +857,10 @@ const getEmployeeAttendanceReport = async (req, res) => {
     }).format(new Date());
 
     // Check employee exists
-    const employee = await Staff.findOne({ employeeId })
+    const employee = await Staff.findOne({
+      employeeId,
+      ownerAdminId: req.user.id,
+    })
       .select("-password")
       .lean();
 
@@ -1146,8 +1178,17 @@ const getBreakSummary = async (req, res) => {
       date: { $gte: start, $lte: end },
     };
 
+    const ownedEmployeeIds = await getOwnedEmployeeIds(req);
     if (employeeId) {
+      if (!ownedEmployeeIds.some((id) => String(id) === String(employeeId))) {
+        return res.status(404).json({
+          success: false,
+          message: "Employee not found",
+        });
+      }
       query.employeeId = employeeId;
+    } else {
+      query.employeeId = { $in: ownedEmployeeIds };
     }
 
     const sessions = await WorkSession.find(query)
@@ -1318,8 +1359,17 @@ const getBreakHistory = async (req, res) => {
       date: { $gte: start, $lte: end },
     };
 
+    const ownedEmployeeIds = await getOwnedEmployeeIds(req);
     if (employeeId) {
+      if (!ownedEmployeeIds.some((id) => String(id) === String(employeeId))) {
+        return res.status(404).json({
+          success: false,
+          message: "Employee not found",
+        });
+      }
       query.employeeId = employeeId;
+    } else {
+      query.employeeId = { $in: ownedEmployeeIds };
     }
 
     const sessions = await WorkSession.find(query)
@@ -1447,22 +1497,23 @@ const generateStaffToken = (id, employeeId, role) => {
 // @route   POST /api/staff/login
 const staffLogin = async (req, res) => {
   try {
-    const { employeeId, password } = req.body;
+    const { email, password } = req.body || {};
+    const normalizedEmail =
+      typeof email === "string" ? email.trim().toLowerCase() : "";
 
-    if (!employeeId || !password) {
+    if (!normalizedEmail || typeof password !== "string" || !password) {
       return res.status(400).json({
         success: false,
-        message: "Employee ID and password are required",
+        message: "Email and password are required",
       });
     }
 
-    // Find staff by employeeId
-    const staff = await Staff.findOne({ employeeId });
+    const staff = await Staff.findOne({ email: normalizedEmail });
 
     if (!staff) {
       return res.status(401).json({
         success: false,
-        message: "Invalid Employee ID or password",
+        message: "Invalid email or password",
       });
     }
 
@@ -1480,7 +1531,7 @@ const staffLogin = async (req, res) => {
     if (!isPasswordValid) {
       return res.status(401).json({
         success: false,
-        message: "Invalid Employee ID or password",
+        message: "Invalid email or password",
       });
     }
 
@@ -1621,7 +1672,10 @@ const refreshStaffToken = async (req, res) => {
 
 const getStaffOptions = async (req, res) => {
   try {
-    const staff = await Staff.find({ isActive: true })
+    const staff = await Staff.find({
+      ownerAdminId: req.user.id,
+      isActive: true,
+    })
       .select("employeeId employeeName role")
       .sort({ employeeName: 1 });
 
@@ -1828,7 +1882,10 @@ const getStaffByEmployeeId = async (req, res) => {
   try {
     const { employeeId } = req.params;
 
-    const staff = await Staff.findOne({ employeeId }).select("-password");
+    const staff = await Staff.findOne({
+      employeeId,
+      ownerAdminId: req.user.id,
+    }).select("-password");
 
     if (!staff) {
       return res.status(404).json({
@@ -1856,7 +1913,17 @@ const updateStaff = async (req, res) => {
     const { employeeId } = req.params;
     const updateData = { ...req.body };
 
-    const staff = await Staff.findOne({ employeeId });
+    if (attemptsOwnerChange(updateData)) {
+      return res.status(400).json({
+        success: false,
+        message: "Staff ownership cannot be changed",
+      });
+    }
+
+    const staff = await Staff.findOne({
+      employeeId,
+      ownerAdminId: req.user.id,
+    });
 
     if (!staff) {
       return res.status(404).json({
@@ -1976,7 +2043,7 @@ const updateStaff = async (req, res) => {
 
     // 7. Update staff record
     const updatedStaff = await Staff.findOneAndUpdate(
-      { employeeId },
+      { employeeId, ownerAdminId: req.user.id },
       updateData,
       {
         new: true,
@@ -2019,7 +2086,10 @@ const deleteStaff = async (req, res) => {
   try {
     const { employeeId } = req.params;
 
-    const staff = await Staff.findOneAndDelete({ employeeId });
+    const staff = await Staff.findOneAndDelete({
+      employeeId,
+      ownerAdminId: req.user.id,
+    });
 
     if (!staff) {
       return res.status(404).json({
@@ -2066,7 +2136,10 @@ const toggleStaffStatus = async (req, res) => {
   try {
     const { employeeId } = req.params;
 
-    const staff = await Staff.findOne({ employeeId });
+    const staff = await Staff.findOne({
+      employeeId,
+      ownerAdminId: req.user.id,
+    });
     if (!staff) {
       return res.status(404).json({
         success: false,
@@ -2110,7 +2183,10 @@ const uploadDocuments = async (req, res) => {
       });
     }
 
-    const staff = await Staff.findOne({ employeeId });
+    const staff = await Staff.findOne({
+      employeeId,
+      ownerAdminId: req.user.id,
+    });
     if (!staff) {
       return res.status(404).json({
         success: false,
@@ -2220,6 +2296,13 @@ const getDocumentsByEmployeeId = async (req, res) => {
   try {
     const { employeeId } = req.params;
 
+    if (!(await isOwnedEmployee(req, employeeId))) {
+      return res.status(404).json({
+        success: false,
+        message: "Staff member not found",
+      });
+    }
+
     const documents = await StaffDocument.find({ employeeId }).sort({
       uploadedAt: -1,
     });
@@ -2238,10 +2321,12 @@ const getDocumentsByEmployeeId = async (req, res) => {
 const getDocumentsByBatchId = async (req, res) => {
   try {
     const { batchId } = req.params;
+    const employeeIds = await getOwnedEmployeeIds(req);
 
-    const documents = await StaffDocument.find({ batchId }).sort({
-      uploadedAt: 1,
-    });
+    const documents = await StaffDocument.find({
+      batchId,
+      employeeId: { $in: employeeIds },
+    }).sort({ uploadedAt: 1 });
 
     res.json({
       success: true,
@@ -2278,7 +2363,15 @@ const getDocumentsByType = async (req, res) => {
       ],
     };
 
+    const employeeIds = await getOwnedEmployeeIds(req);
+    query.employeeId = { $in: employeeIds };
     if (employeeId && typeof employeeId === "string") {
+      if (!employeeIds.some((id) => String(id) === String(employeeId))) {
+        return res.status(404).json({
+          success: false,
+          message: "Staff member not found",
+        });
+      }
       query.employeeId = employeeId;
     }
 
@@ -2309,7 +2402,17 @@ const getDocumentsByDateRange = async (req, res) => {
       };
     }
 
-    if (employeeId) query.employeeId = employeeId;
+    const employeeIds = await getOwnedEmployeeIds(req);
+    query.employeeId = { $in: employeeIds };
+    if (employeeId) {
+      if (!employeeIds.some((id) => String(id) === String(employeeId))) {
+        return res.status(404).json({
+          success: false,
+          message: "Staff member not found",
+        });
+      }
+      query.employeeId = employeeId;
+    }
 
     const documents = await StaffDocument.find(query).sort({ uploadedAt: -1 });
 
@@ -2328,6 +2431,13 @@ const getDocumentsByDateRange = async (req, res) => {
 const getDocumentStats = async (req, res) => {
   try {
     const { employeeId } = req.params;
+
+    if (!(await isOwnedEmployee(req, employeeId))) {
+      return res.status(404).json({
+        success: false,
+        message: "Staff member not found",
+      });
+    }
 
     const stats = await StaffDocument.aggregate([
       { $match: { employeeId: employeeId } },
@@ -2367,7 +2477,7 @@ const deleteDocument = async (req, res) => {
   try {
     const { documentId } = req.params;
 
-    const document = await StaffDocument.findOneAndDelete({ documentId });
+    const document = await StaffDocument.findOne({ documentId });
 
     if (!document) {
       return res.status(404).json({
@@ -2375,6 +2485,15 @@ const deleteDocument = async (req, res) => {
         message: "Document not found",
       });
     }
+
+    if (!(await isOwnedEmployee(req, document.employeeId))) {
+      return res.status(404).json({
+        success: false,
+        message: "Document not found",
+      });
+    }
+
+    await document.deleteOne();
 
     const filePath = document.filePath.replace(
       BASE_URL,
@@ -2397,6 +2516,13 @@ const deleteDocument = async (req, res) => {
 const deleteAllEmployeeDocuments = async (req, res) => {
   try {
     const { employeeId } = req.params;
+
+    if (!(await isOwnedEmployee(req, employeeId))) {
+      return res.status(404).json({
+        success: false,
+        message: "Staff member not found",
+      });
+    }
 
     const documents = await StaffDocument.find({ employeeId });
 
@@ -2425,8 +2551,12 @@ const deleteAllEmployeeDocuments = async (req, res) => {
 const deleteBatch = async (req, res) => {
   try {
     const { batchId } = req.params;
+    const employeeIds = await getOwnedEmployeeIds(req);
 
-    const documents = await StaffDocument.find({ batchId });
+    const documents = await StaffDocument.find({
+      batchId,
+      employeeId: { $in: employeeIds },
+    });
 
     for (const doc of documents) {
       const filePath = doc.filePath.replace(
@@ -2438,7 +2568,10 @@ const deleteBatch = async (req, res) => {
       }
     }
 
-    const result = await StaffDocument.deleteMany({ batchId });
+    const result = await StaffDocument.deleteMany({
+      batchId,
+      employeeId: { $in: employeeIds },
+    });
 
     res.json({
       success: true,
@@ -2495,6 +2628,13 @@ const getEmployeeSessionTracking = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Employee ID is required",
+      });
+    }
+
+    if (!(await isOwnedEmployee(req, employeeId))) {
+      return res.status(404).json({
+        success: false,
+        message: "Employee not found",
       });
     }
 
@@ -2956,17 +3096,27 @@ const getWorkSalaryReport = async (req, res) => {
       sessionFilter.employeeId = employeeId;
     }
 
-    const [staffList, sessions] = await Promise.all([
-      Staff.find(employeeId ? { employeeId } : {})
-        .select("-password")
-        .lean(),
+    const staffFilter = { ownerAdminId: req.user.id };
+    if (employeeId) staffFilter.employeeId = employeeId;
+    const staffList = await Staff.find(staffFilter)
+      .select("-password")
+      .lean();
 
-      WorkSession.find(sessionFilter)
-        .select(
-          "employeeId employeeName date startTime endTime totalWorkDuration status",
-        )
-        .lean(),
-    ]);
+    if (employeeId && staffList.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Employee not found",
+      });
+    }
+
+    const sessions = await WorkSession.find({
+      ...sessionFilter,
+      employeeId: { $in: staffList.map((staff) => staff.employeeId) },
+    })
+      .select(
+        "employeeId employeeName date startTime endTime totalWorkDuration status",
+      )
+      .lean();
 
     const scheduledDays = getScheduledDays(startDate, endDate);
     const scheduledDaySet = new Set(scheduledDays);
@@ -3224,7 +3374,10 @@ const getEmployeeDailyWorkDetails = async (req, res) => {
     }
 
     // 1. Fetch employee
-    const staff = await Staff.findOne({ employeeId })
+    const staff = await Staff.findOne({
+      employeeId,
+      ownerAdminId: req.user.id,
+    })
       .select("-password")
       .lean();
 

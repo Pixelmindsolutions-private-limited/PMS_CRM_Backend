@@ -8,7 +8,8 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "seed": "node scripts/seed.js",
-    "create:superadmin": "node scripts/create-superadmin.js"
+    "create:superadmin": "node scripts/create-superadmin.js",
+    "migrate:staff-owner": "node scripts/migrate-staff-owner.js"
   },
   "dependencies": {
     "axios": "^1.16.1",
