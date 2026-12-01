@@ -16,7 +16,7 @@ const normalizeLeadStatus = (value) => {
   }
   if (
     [
-      "cancelled",
+      "cancelled", 
       "canceled", 
       "cancel",
       "rejected",
