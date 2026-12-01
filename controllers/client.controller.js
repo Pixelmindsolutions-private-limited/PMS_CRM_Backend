@@ -11,13 +11,13 @@ const normalizeLeadStatus = (value) => {
     ["converted", "conversion", "converted lead", "won", "closed won"].includes(
       normalized,
     )
-  ) {
+  ) { 
     return "Converted";
   }
-  if (
+  if ( 
     [
-      "cancelled",
-      "canceled",
+      "cancelled", 
+      "canceled", 
       "cancel",
       "rejected",
       "lost",
