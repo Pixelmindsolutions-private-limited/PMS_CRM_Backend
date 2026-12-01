@@ -30,7 +30,7 @@ router.post('/bootstrap-superadmin', createSuperAdmin);
 router.post('/superadmin/login', superAdminLoginLimiter, superAdminLogin);
 router.get('/superadmin/profile', protect, superAdminOnly, getSuperAdminProfile);
 router.post('/superadmin/logout', protect, superAdminOnly, superAdminLogout);
-router.post('/superadmin/plans', protect, superAdminOnly, createPlan);
+router.post('/superadmin/plans', protect, superAdminOnly, createPlan);  
 router.get('/superadmin/plans', protect, superAdminOnly, getPlans);
 router.get('/superadmin/plans/:planId', protect, superAdminOnly, getPlanById);
 router.patch('/superadmin/plans/:planId', protect, superAdminOnly, updatePlan);
