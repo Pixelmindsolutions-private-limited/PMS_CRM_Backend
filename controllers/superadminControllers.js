@@ -1,7 +1,134 @@
 const Admin = require('../models/Admin');
 const Plan = require('../models/Plan');
+const Subscription = require('../models/Subscription');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
+
+const addPlanDuration = (startDate, durationUnit, durationCount) => {
+  const result = new Date(startDate);
+  const dayOfMonth = result.getUTCDate();
+  result.setUTCDate(1);
+
+  if (durationUnit === 'month') {
+    result.setUTCMonth(result.getUTCMonth() + durationCount);
+  } else {
+    result.setUTCFullYear(result.getUTCFullYear() + durationCount);
+  }
+
+  const lastDayOfMonth = new Date(
+    Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  result.setUTCDate(Math.min(dayOfMonth, lastDayOfMonth));
+  return result;
+};
+
+const manuallyAssignPlan = async (req, res) => {
+  try {
+    const { adminId, planId } = req.body || {};
+    if (
+      !mongoose.Types.ObjectId.isValid(adminId) ||
+      !mongoose.Types.ObjectId.isValid(planId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid adminId and planId are required'
+      });
+    }
+
+    const [admin, plan] = await Promise.all([
+      Admin.findOne({ _id: adminId, role: 'admin' }).select('_id name email'),
+      Plan.findOne({ _id: planId, isActive: true }).lean()
+    ]);
+
+    if (!admin) {
+      return res.status(404).json({
+        success: false,
+        message: 'Organization admin not found'
+      });
+    }
+    if (!plan) {
+      return res.status(404).json({
+        success: false,
+        message: 'Active plan not found'
+      });
+    }
+
+    const now = new Date();
+    await Subscription.updateMany(
+      { ownerAdminId: admin._id, status: 'active', expiresAt: { $lte: now } },
+      { $set: { status: 'expired' } }
+    );
+
+    const existingSubscription = await Subscription.exists({
+      ownerAdminId: admin._id,
+      status: 'active'
+    });
+    if (existingSubscription) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'This organization already has an active subscription. It must expire or be cancelled before another plan is assigned.'
+      });
+    }
+
+    const expiresAt = addPlanDuration(
+      now,
+      plan.durationUnit,
+      plan.durationCount
+    );
+    const subscription = await Subscription.create({
+      ownerAdminId: admin._id,
+      planId: plan._id,
+      planSnapshot: {
+        name: plan.name,
+        description: plan.description,
+        durationUnit: plan.durationUnit,
+        durationCount: plan.durationCount,
+        priceAmountMinor: plan.priceAmountMinor,
+        currency: plan.currency,
+        features: plan.features,
+        limits: plan.limits
+      },
+      startsAt: now,
+      expiresAt,
+      status: 'active',
+      assignmentSource: 'manual',
+      paymentStatus: 'not_required',
+      assignedBy: req.user.id
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Plan assigned to organization successfully',
+      data: {
+        subscription,
+        organization: {
+          id: admin._id,
+          name: admin.name,
+          email: admin.email
+        }
+      }
+    });
+  } catch (error) {
+    console.error('manuallyAssignPlan error:', error);
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'This organization already has an active subscription'
+      });
+    }
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to assign plan to organization'
+    });
+  }
+};
 
 const isValidFeatures = (features) =>
   Array.isArray(features) &&
@@ -384,6 +511,14 @@ const deletePlan = async (req, res) => {
       });
     }
 
+    if (await Subscription.exists({ planId: req.params.planId })) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'This plan has subscription history and cannot be deleted. Deactivate it instead.'
+      });
+    }
+
     const plan = await Plan.findByIdAndDelete(req.params.planId);
     if (!plan) {
       return res.status(404).json({
@@ -589,5 +724,6 @@ module.exports = {
   getPlans,
   getPlanById,
   updatePlan,
-  deletePlan
+  deletePlan,
+  manuallyAssignPlan
 };

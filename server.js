@@ -543,6 +543,7 @@ const adminStaffLogin = require("./routes/adminStaff.routes");
 const manualInvoiceRoutes = require("./routes/manualinvoice.routes");
 const adminAuthRoutes = require("./routes/adminpannel.routes");
 const superAdminRoutes = require("./routes/superadmin.routes");
+const subscriptionRoutes = require("./routes/subscription.routes");
 const delayRequestRoutes = require("./routes/delayRequestRoutes");
 const paymentRequestRoutes = require("./routes/paymentRequestRoutes");
 
@@ -568,6 +569,7 @@ app.use("/api/admin-staff", adminStaffLogin);
 app.use("/api/manual-invoices", manualInvoiceRoutes);
 app.use("/api/adminpanel", adminAuthRoutes);
 app.use("/api/adminpanel", superAdminRoutes);
+app.use("/api/subscriptions", subscriptionRoutes);
 app.use("/api/work-session", delayRequestRoutes);
 app.use("/api/payment-requests", paymentRequestRoutes);
 

@@ -9,7 +9,8 @@ const {
   getPlans,
   getPlanById,
   updatePlan,
-  deletePlan
+  deletePlan,
+  manuallyAssignPlan
 } = require('../controllers/superadminControllers');
 const { protect, superAdminOnly } = require('../middleware/auth.middleware');
 
@@ -35,5 +36,12 @@ router.get('/superadmin/plans', protect, superAdminOnly, getPlans);
 router.get('/superadmin/plans/:planId', protect, superAdminOnly, getPlanById);
 router.patch('/superadmin/plans/:planId', protect, superAdminOnly, updatePlan);
 router.delete('/superadmin/plans/:planId', protect, superAdminOnly, deletePlan);
+// Temporary endpoint until subscription checkout and payment verification are implemented.
+router.post(
+  '/superadmin/subscriptions/manual-assign',
+  protect,
+  superAdminOnly,
+  manuallyAssignPlan
+);
 
 module.exports = router;

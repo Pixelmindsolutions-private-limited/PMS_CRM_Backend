@@ -6,6 +6,11 @@ const path = require("path");
 const fs = require("fs");
 const jwt = require("jsonwebtoken");
 const axios = require("axios");
+const {
+  getCurrentSubscription,
+  assertStaffCreationAllowed,
+  saveStaffWithinPlanLimit,
+} = require("../services/subscription.service");
 
 const BASE_URL =
   process.env.BASE_URL || "https://pmsbackend.pixelmindsolutions.com";
@@ -95,6 +100,23 @@ const createStaff = async (req, res) => {
         message:
           "Required fields: employeeName, role, gender, mobile, email, password",
       });
+    }
+
+    try {
+      await assertStaffCreationAllowed(req.user.id);
+    } catch (entitlementError) {
+      if (
+        entitlementError.code === "SUBSCRIPTION_REQUIRED" ||
+        entitlementError.code === "STAFF_LIMIT_REACHED"
+      ) {
+        return res.status(403).json({
+          success: false,
+          code: entitlementError.code,
+          message: entitlementError.message,
+          ...(entitlementError.data ? { data: entitlementError.data } : {}),
+        });
+      }
+      throw entitlementError;
     }
 
     // 2. Normalize and validate gender
@@ -276,7 +298,7 @@ const createStaff = async (req, res) => {
       monthlySalary: parsedMonthlySalary,
     });
 
-    await staff.save();
+    await saveStaffWithinPlanLimit(staff);
 
     // 12. Handle document uploads
     if (req.files?.documents?.length > 0) {
@@ -370,6 +392,18 @@ const createStaff = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: `${field} already exists. Please use a different value.`,
+      });
+    }
+
+    if (
+      error.code === "SUBSCRIPTION_REQUIRED" ||
+      error.code === "STAFF_LIMIT_REACHED"
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: error.code,
+        message: error.message,
+        ...(error.data ? { data: error.data } : {}),
       });
     }
 
